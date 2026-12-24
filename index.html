@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cloud Explorer</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.55 system-ui,sans-serif;background:#f4f6f8;color:#1c2733}
+header{background:#14323f;color:#fff;padding:18px 20px 0;position:sticky;top:0;z-index:1}
+header b{font-size:21px}
+[role=tablist]{display:flex;gap:4px;margin-top:12px;overflow-x:auto}
+button,input{font:inherit;border-radius:6px}
+button{cursor:pointer;border:1px solid #0b6b74;background:#0b6b74;color:#fff;padding:9px 14px}
+[role=tab]{background:none;border:0;color:#d5e4ea;border-radius:8px 8px 0 0;white-space:nowrap}
+[role=tab][aria-selected=true]{background:#f4f6f8;color:#14323f;font-weight:600}
+main{max-width:980px;margin:auto;padding:24px 20px 60px}
+h1{font-size:26px;margin:0 0 6px}h2{font-size:21px;margin:0 0 6px}
+input{border:1px solid #8796a1;padding:9px;max-width:100%}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+.chip{background:#fff;color:#0b6b74;padding:6px 12px}.chip[aria-pressed=true]{background:#0b6b74;color:#fff}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px}
+.card{background:#fff;color:inherit;border:1px solid #d3dbe1;text-align:left;padding:14px}
+.card:hover{border-color:#0b6b74}.card b{display:block;font-size:18px}
+small{color:#51616d}
+.box{background:#fff;border:1px solid #d3dbe1;border-radius:8px;padding:18px;margin:14px 0;overflow-wrap:anywhere}
+dialog{border:0;border-radius:10px;padding:22px;width:min(560px,92vw);max-height:88vh;overflow-wrap:anywhere}
+dialog::backdrop{background:#0009}
+label{display:block;padding:5px 0}.good{color:#1b7a3d;font-weight:600}.bad{color:#a83232;font-weight:600}
+</style></head><body>
+<header><b>Cloud Explorer</b><div role="tablist">
+<button role="tab" data-tab="explore">Explore</button><button role="tab" data-tab="compare">Compare</button>
+<button role="tab" data-tab="quiz">Quiz</button><button role="tab" data-tab="scores">Scoreboard</button>
+<button role="tab" data-tab="live">Live Services</button></div></header>
+<main id="main"></main><dialog id="dlg"></dialog>
+<script>
+const $ = id => document.getElementById(id), main = $("main"), dlg = $("dlg");
+let services = [], category = "All", search = "", timer, last;
+
+// Build an element. Text is always added as text, so typed HTML never runs.
+function el(tag, props, ...kids) {
+  const e = Object.assign(document.createElement(tag), props);
+  e.append(...kids); return e;
+}
+async function api(path, body) {
+  const r = await fetch("/api/" + path, body && {method: "POST",
+    headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+  last = r.headers; const data = await r.json();
+  if (!r.ok) throw Error(data.error || "Request failed");
+  return data;
+}
+const fail = e => el("p", {className: "bad", textContent: e.message});
+
+const tabs = {
+  async explore() {
+    services = await api("services");
+    const grid = el("div", {className: "grid"}), chips = el("div", {className: "row"});
+    const draw = () => {
+      const found = services.filter(s => (category == "All" || s.category == category) &&
+        (s.name + s.what + s.used).toLowerCase().includes(search.toLowerCase()));
+      grid.replaceChildren(...found.map(s => el("button", {className: "card", onclick: () => details(s)},
+        el("small", {}, s.category), el("b", {}, s.name), s.what, el("br"), el("small", {}, s.likes + " likes"))));
+      if (!found.length) grid.append("Nothing matches your search.");
+      chips.replaceChildren(...["All", ...new Set(services.map(s => s.category))].map(c => {
+        const b = el("button", {className: "chip", onclick: () => { category = c; draw(); }}, c);
+        b.setAttribute("aria-pressed", c == category); return b; }));
+    };
+    draw(); dlg.onclose = draw;
+    return [el("h1", {}, "Explore AWS services"), el("p", {}, "Click any card to open it."),
+      el("input", {type: "search", placeholder: "Search, e.g. website", ariaLabel: "Search", value: search,
+        oninput: e => { search = e.target.value; draw(); }}), chips, grid];
+  },
+  async compare() {
+    services = await api("services");
+    const out = el("div", {className: "grid"}), pick = [0, 1];
+    const draw = () => out.replaceChildren(...pick.map(i => { const s = services[i];
+      return el("div", {className: "box"}, el("h2", {}, s.name), el("small", {}, s.category),
+        el("p", {}, s.what), el("p", {}, "Like: " + s.example), el("p", {}, "Used for: " + s.used)); }));
+    const row = n => el("div", {className: "row"}, ...services.map((s, i) => {
+      const b = el("button", {className: "chip", onclick: () => { pick[n] = i; draw();
+        [...b.parentNode.children].forEach(x => x.setAttribute("aria-pressed", x == b)); }}, s.name);
+      b.setAttribute("aria-pressed", i == pick[n]); return b; }));
+    draw();
+    return [el("h1", {}, "Compare two services"), el("b", {}, "First"), row(0), el("b", {}, "Second"), row(1), out];
+  },
+  async quiz() {
+    const qs = await api("quiz"), msg = el("p", {ariaLive: "polite"});
+    const name = el("input", {placeholder: "Your name", ariaLabel: "Your name", maxLength: 30});
+    const boxes = qs.map((q, i) => el("div", {className: "box"}, el("b", {}, (i + 1) + ". " + q.q),
+      ...q.options.map((o, n) => el("label", {}, el("input", {type: "radio", name: "q" + i, value: n}), " " + o))));
+    const send = el("button", {onclick: async () => {
+      const answers = boxes.map(b => { const c = b.querySelector(":checked"); return c ? +c.value : null; });
+      if (!name.value.trim() || answers.includes(null)) {
+        msg.className = "bad"; msg.textContent = "Enter your name and answer every question."; return; }
+      send.disabled = true;
+      try {
+        const r = await api("quiz", {name: name.value, answers});
+        r.correct.forEach((c, i) => boxes[i].querySelectorAll("label")[c].classList.add("good"));
+        msg.className = "good"; msg.textContent = `You scored ${r.score} of ${qs.length}. Correct answers are green.`;
+      } catch (e) { send.disabled = false; msg.className = "bad"; msg.textContent = e.message; }
+    }}, "Submit");
+    return [el("h1", {}, "Quick quiz"), ...boxes, el("div", {className: "row"}, name, send), msg];
+  },
+  async scores() {
+    const rows = await api("scores");
+    return [el("h1", {}, "Scoreboard"), el("p", {}, "Updates every 3 seconds."), ...(rows.length ?
+      rows.map((r, i) => el("div", {className: "box"}, el("b", {}, `${i + 1}. ${r.name}`), ` scored ${r.score}`)) :
+      ["No scores yet. Take the quiz first."])];
+  },
+  async live() {
+    const box = (title, ok, text) => el("div", {className: "box"}, el("h2", {}, title),
+      el("span", {className: ok ? "good" : "bad"}, ok ? "Running" : "Not reachable"), el("br"), text);
+    const top = [el("h1", {}, "Live services"), el("p", {}, "Browser → app.py → api.py → db.py → database. Checked every 3 seconds.")];
+    try {
+      const h = await api("health"), c = h.counts;
+      return [...top, box("app.py (website)", true, "Server: " + last.get("X-Web-Host")),
+        box("api.py (backend)", true, `Server: ${h.host}. Replied in ${last.get("X-Api-Ms")} ms.`),
+        box("Database", true, `${c.likes} likes, ${c.comments} comments, ${c.quizzes} quiz attempts`)];
+    } catch (e) {
+      const up = last && e.message.startsWith("app.py");
+      return [...top, box("app.py (website)", up, ""), box("api.py (backend)", false, e.message)];
+    }
+  }
+};
+
+async function details(s) {
+  const list = el("div"), msg = el("div");
+  const show = rows => list.replaceChildren(...(rows.length ? rows.map(c =>
+    el("p", {}, el("b", {}, c.name + ": "), c.text)) : ["No comments yet."]));
+  const name = el("input", {placeholder: "Name", ariaLabel: "Name", maxLength: 30});
+  const text = el("input", {placeholder: "Comment", ariaLabel: "Comment", maxLength: 200});
+  const run = async f => { try { msg.replaceChildren(); await f(); } catch (e) { msg.replaceChildren(fail(e)); } };
+  const like = el("button", {onclick: () => run(async () => {
+    s.likes = (await api(`services/${s.id}/like`, {})).likes; like.textContent = `Like (${s.likes})`; })}, `Like (${s.likes})`);
+  dlg.replaceChildren(el("h2", {}, s.name), el("small", {}, s.category), el("p", {}, s.what),
+    el("p", {}, el("b", {}, "Think of it as: "), s.example), el("p", {}, el("b", {}, "Used for: "), s.used),
+    el("div", {className: "row"}, like, el("button", {className: "chip", onclick: () => dlg.close()}, "Close")),
+    el("h2", {}, "Comments"), list, el("div", {className: "row"}, name, text,
+      el("button", {onclick: () => run(async () => {
+        show(await api(`services/${s.id}/comments`, {name: name.value, text: text.value})); text.value = ""; })}, "Post")), msg);
+  dlg.showModal(); run(async () => show(await api(`services/${s.id}/comments`)));
+}
+
+async function open() {
+  const id = tabs[location.hash.slice(1)] ? location.hash.slice(1) : "explore";
+  clearTimeout(timer);
+  document.querySelectorAll("[role=tab]").forEach(t => t.setAttribute("aria-selected", t.dataset.tab == id));
+  let view; try { view = await tabs[id](); } catch (e) { view = [fail(e)]; }
+  if ((location.hash.slice(1) || "explore") != id && tabs[location.hash.slice(1)]) return;  // tab changed meanwhile
+  main.replaceChildren(...view);
+  clearTimeout(timer);
+  if (id == "live" || id == "scores") timer = setTimeout(open, 3000);
+}
+document.querySelectorAll("[role=tab]").forEach(t => t.onclick = () => { location.hash = t.dataset.tab; });
+window.onhashchange = open; open();
+</script></body></html>
